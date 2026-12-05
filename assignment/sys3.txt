@@ -1,0 +1,195 @@
+system3 alorithm 1
+
+-- 	We are trying to form communication between n systems.
+--	We will follow our old ear mouth and brain format.
+	but with little different workflow.
+--	We will send file in some n chunks.
+	In algo 1 : a1
+		-- System 1 will send msg
+		-- System 1 will wait for acknowledgement whether it has received or not.
+		-- System 2 if receive msg will send acknowledgement.
+		-- If System 1 receives that msg was received then it will send next chunk or it will resend it.
+		-- This will continue till all chunks are send.
+
+		--  The receiver system will store these chunks of one single file such a way that file should be retrieved in original order.
+
+--	we will need request file which will tell us no. of systems and their ids and address.
+	req
+	<number of systems>
+	<Systemid port number> 
+	eg:
+		4
+		1 1111
+		2 2222
+		3 3333
+		4 4444
+
+--  We will need create.awk to read req file and make n instances of each system.
+	which will contain ear,mouth and brain files.
+	awk -f req create.awk
+
+--  We will need run.awk to create and run executables of each such instances.
+	awk -f req run.awk
+
+	We have to decide our custom type of message in order to make a correct communication.
+	These will be sent in order.
+	1. capacity_msg: Tells ear and mouth capacity to each other before sending data chunks.
+		struct capacity_msg{
+			sysid;
+			flag;
+			ear_cap;
+			mouth_cap;
+		}
+	
+	2. pmsg: primary message info about message and chunk size.
+		struct pmsg{
+			sysid;
+			flag;
+			msgid;
+			chunksize;
+		}
+	
+	3. gmsg: general message it will have actual msg chunk.
+		struct gmsg{
+			sysid;
+			flag;
+			msgid;
+			chunkid;
+			msg;
+		}
+	
+	4. ack_msg: acknowledgement message it will confirm if message got received or not.
+		struct ack_msg{
+			sysid;
+			flag;
+			msgid;
+			chunkid;
+		}
+
+	5. complete_msg: it will tell that all chunks are sent.
+		struct complete_msg{
+			sysid;
+			flag;
+			msgid;
+		}
+
+	6. done_msg: it will tell that all chunks are received.
+		struct done_msg{
+			sysid;
+			flag;
+			msgid;
+		}
+	
+	flag will tell what type of msg it is.
+	000 flag1 : capacity message to tell each other their ear and mouth capcity.
+	001 flag2 : it will tell msgid to identify it uniquely and chunksize of each chunk.
+	010 flag3 : it will be a general msg it will have actual chunk
+	011 flag4 : it will be a acknowledgment msg to tell whether chunk was receied or not.
+	100 flag5 : complete_msg it will tell file is sent and all chunks are being sent.
+	101 flag6 : done_msg it will tell all msg were received.
+	110 flag7 : --
+	111 flag8 : --
+
+	for now we will try a naive way to reduce overall size of these flags by using c structures like:
+	
+	struct flag{
+		unsigned int flag1 : 3
+		unsigned int flag2 : 3
+		unsigned int flag3 : 3
+		unsigned int flag4 : 3
+		unsigned int flag5 : 3
+		unsigned int flag6 : 3
+		unsigned int flag7 : 3
+		unsigned int flag8 : 3
+	}
+
+	struct flag f;
+	f.flag1 = 0;	//000
+	f.flag2 = 1;	//001
+	f.flag3 = 2;	//010
+	.
+	.
+	f.flag8 = 7;	//111
+
+	-- Chunk size can be calculated by looking at total size and total capcity of ear(destination) and mouth(source).
+
+--  job1: to send file in chunks according to ear capacity of destination system.
+--  job2: to receive data chunks of file from any system.
+	
+	we will need 3 main files. brain.c, mouth.c and ear.c.
+	brain.c: act as a brain will manage memory and send messages.
+	mouth.c: will send message to system with respective of its capcity and receivers ear capcity..
+	ear.c: will receive message according to its capacity.
+
+--	We will need two additional files m1 and m2.
+	m1: act as a main memory/shared ram among brain.c, mouth.c and ear.c.
+	m2: act as a secondary memory/ shared harddisk among brain.c, mouth.c and ear.c
+
+	--  m1:	whatever ear.c receives it will write it in m1.
+			--  Space will also be allocated to mouth.c to send data.
+				but that data will be fetched from m2.
+			--  Space will also be allocated to brain.c.
+			  	It will write data chunk received by ear.c to m2.
+				While writing it will make sure, there is no duplicate chunks.
+				It will use non-blocking write().
+			--  mouth, ear and brain will have some specific space given to operate.
+				They will operate by using that block only.
+
+	--  m2: all chunks received will be stored here with some meta info.
+			so that when giving it back original file will be returned.
+	
+	--  Each system will have their m1 and m2 with some different capcities.
+		If we want we can mention that in or req file as well.
+	-- 	We can implement m1 and m2 as shared memory.	
+
+--	We will have a common ui to select sender and reciever.
+	--	It will have 3 options:
+		1. Send file
+		2. Upload file
+		3. Stop
+	
+	-- 1. Send file:
+			Sender:	Take sysid and use associated port number.
+					Search if we have it:
+						found: then send according to our algo.
+						Not found: Error
+				
+			Receiver: we need destination system
+					  Search if found continue
+					  		 else error.
+	-- 2. Upload file:
+			As we send file from m2. So it essential that should be present in m2.
+			If not then we will have to upload it to m2 of sender system.
+			By using this feature we can upload it first then send it.
+	
+	-- 3. Stop: 
+			It will stop all runnng systems.
+			Close/kill all background processes.
+
+--  brain.c:
+	--  Read ear section on m1. Pmsg is written in m1 by ear write it in m2.
+	--  Writing Pmsg:
+			--  note down metadata - filename, msgid, total size of file.
+	--  writing Gmsg:
+			--  write it sequentially under the same msgid with succesive chunkid.
+			--  stop when complete_msg is received at m1 ear section and send done_msg.
+			--  Once done_msg is sent no chunk to be written under current msgid.
+			--  Now new chunks will be added after new Pmsg is witten in m1 in er section.
+	--  After writing into m2 it will check flag and send acknowledgement msg.
+
+--  ear.c:
+	--  Ear will get all chunks received and write them in m1 ear section.
+	--  
+
+--  mouth.c:
+	--  It will get filename which user want to send.
+	--  It will get file from its m2 if not ask user to upload in that sysid's m2.
+	--  It will make chunks by examining destinations ear capacity and its own mouth capacity.
+	    send chunks over network.
+	-- But before sending other message it will wait for acknowledgement msg to receive.
+       It will wait for lets say 3secs if not received acknowledgement it will send that chunk again.
+
+--	Remeber we are making these systems to run in background so we can only see common ui.
+	You can make functions to make code clean.
+	Also use my way of writing codes.
+	first try to implement this and then you can suggest if you there are any flaws.

@@ -1,0 +1,21 @@
+msg_type.h
+    ↓
+"What kind of message is this?"
+
+system.h
+    ↓
+"What system am I?
+ What is my capacity?
+ Where is my M1 block?"
+
+system.c
+    ↓
+Implementation of system configuration + M1 management
+
+msg_type.h
+    ↓
+What messages exist?
+
+system.h
+    ↓
+What systems exist and how is each system's memory/storage arranged?
